@@ -1,5 +1,5 @@
 // Keeps the call page on the device, so that it opens when its website cannot be reached.
-// With a network the newest page is fetched. The kept one is for when that fails or takes long.
+// With a network the newest page is fetched. The kept one is for when that fails or takes long. What arrives late is kept for the next time.
 const KEPT = 'call-page';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
@@ -29,12 +29,14 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     // What stands behind ? and # is for the page itself, so every link is the same file.
     const cache = await caches.open(KEPT), key = u.origin + u.pathname;
+    const fetched = fetch(key, { cache: 'no-store' }).then(async (fresh) => { if (fresh.ok) await cache.put(key, fresh.clone()); return fresh; });
     try {
-      const fresh = await Promise.race([fetch(key, { cache: 'no-store' }), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 2500))]);
-      if (fresh.ok) await cache.put(key, fresh.clone());
-      return fresh;
+      return await Promise.race([fetched, new Promise((_, no) => setTimeout(() => no(new Error('slow')), 2500))]);
     } catch {
-      return (await cache.match(key)) ?? Response.error();
+      // On a slow network the answer is the kept page. The newest one is still on its way, and replaces the kept one when it is here:
+      // a device that is always on a slow network would otherwise keep the page of its first visit for good.
+      e.waitUntil(fetched.catch(() => {}));
+      return (await cache.match(key)) ?? fetched.catch(() => Response.error());
     }
   })());
 });
